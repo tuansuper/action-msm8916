@@ -69,8 +69,7 @@ jobs:
         uses: mxschmitt/action-tmate@v3
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.ssh_debug }}
         with:
-          sudo: false
-          limit-access-to-actor: true
+          limit-access-to-actor: false
           connect-timeout-seconds: 300
 
       - name: Configure kernel
@@ -150,7 +149,6 @@ jobs:
         if: ${{ failure() && inputs.ssh_debug }}
         uses: mxschmitt/action-tmate@v3
         with:
-          sudo: false
           limit-access-to-actor: true
           connect-timeout-seconds: 3600
 
