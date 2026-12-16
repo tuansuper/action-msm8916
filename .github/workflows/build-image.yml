@@ -1,0 +1,161 @@
+name: Build MSM8916 dongle image
+
+on:
+  workflow_dispatch:
+    inputs:
+      ssh_debug:
+        description: 'SSH Debug'
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    env:
+      CROSS_COMPILE: aarch64-linux-gnu-
+      ARCH: arm64
+
+    steps:
+      - name: Free Disk Space (Ubuntu)
+        uses: endersonmenezes/free-disk-space@v4
+        with:
+          remove_android: true
+          remove_dotnet: true
+          remove_haskell: true
+          remove_tool_cache: true
+          remove_swap: true
+          remove_packages: "azure-cli google-cloud-cli microsoft-edge-stable google-chrome-stable firefox postgresql* temurin-* *llvm* mysql* dotnet-sdk-*"
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: Show system resources
+        run: |
+          echo "::group::CPU info"
+          lscpu || cat /proc/cpuinfo
+          echo "::endgroup::"
+          echo "::group::Disk usage"
+          df -h
+          echo "::endgroup::"
+          echo "::group::Memory"
+          free -h
+          echo "::endgroup::"
+
+      - name: Setup tmate session (pre-build)
+        uses: mxschmitt/action-tmate@v3
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.ssh_debug }}
+        with:
+          limit-access-to-actor: true
+          connect-timeout-seconds: 300
+
+      - name: Install dependencies
+        run: |
+          sudo -E apt-get -qq update
+          sudo -E apt-get -qq install -y binfmt-support qemu-user-static gcc-10-aarch64-linux-gnu fakeroot mkbootimg \
+            bison flex libssl-dev libncurses-dev bc cpio kmod rsync uuid-dev debootstrap android-sdk-libsparse-utils
+          sudo -E apt-get -qq clean
+
+      - name: Clone kernel source
+        run: |
+          git clone --depth=1 https://github.com/OpenStick/linux
+          ls linux/ | head
+
+      - name: Configure kernel
+        working-directory: linux
+        run: |
+          make ARCH=${{ env.ARCH }} CROSS_COMPILE=${{ env.CROSS_COMPILE }} msm8916_defconfig
+
+      - name: Build kernel and deb packages
+        working-directory: linux
+        run: |
+          make -j$(nproc) ARCH=${{ env.ARCH }} CROSS_COMPILE=${{ env.CROSS_COMPILE }} all
+          make -j$(nproc) ARCH=${{ env.ARCH }} CROSS_COMPILE=${{ env.CROSS_COMPILE }} deb-pkg LOCALVERSION=-custom
+
+      - name: Assemble kernel-dtb
+        run: |
+          mkdir -p out
+          cat linux/arch/arm64/boot/Image.gz \
+              linux/arch/arm64/boot/dts/qcom/msm8916-*.dtb \
+              > out/kernel-dtb
+          ls -lh out/kernel-dtb
+
+      - name: Prepare rootfs (debootstrap)
+        run: |
+          sudo debootstrap --arch=arm64 --foreign bookworm rootfs http://deb.debian.org/debian
+          sudo chroot rootfs /debootstrap/debootstrap --second-stage
+          sudo chroot rootfs /bin/bash -c 'apt-get update && apt-get install -y systemd-sysv'
+
+          sudo chroot rootfs /bin/bash -c 'echo root:root | chpasswd'
+
+          sudo mkfs.ext4 -L rootfs -d rootfs out/rootfs.ext4 512M
+          img2simg out/rootfs.ext4 out/rootfs.img
+
+      - name: Build initrd.img
+        run: |
+          mkdir -p initrd/{bin,sbin,etc,proc,sys,dev,lib,lib64,tmp,run}
+
+          (cd initrd && find . | cpio -o -H newc | gzip) > out/initrd.img
+          ls -lh out/initrd.img
+
+      - name: Build boot.img
+        run: |
+          mkbootimg \
+            --base 0x80000000 \
+            --kernel_offset 0x00080000 \
+            --ramdisk_offset 0x02000000 \
+            --tags_offset 0x01e00000 \
+            --pagesize 2048 \
+            --second_offset 0x00f00000 \
+            --ramdisk out/initrd.img \
+            --cmdline "earlycon root=PARTUUID=a7ab80e8-e9d1-e8cd-f157-93f69b1d141e console=ttyMSM0,115200 no_framebuffer=true rw" \
+            --kernel out/kernel-dtb \
+            -o out/boot.img
+          ls -lh out/boot.img
+
+      - name: Package dist
+        run: |
+          mkdir -p dist
+          cp out/boot.img dist/
+          cp out/kernel-dtb dist/
+          
+          [ -f out/initrd.img ] && cp out/initrd.img dist/
+          [ -f out/rootfs.img ] && cp out/rootfs.img dist/
+          
+          cp linux/../*.deb dist/ 2>/dev/null || true
+          cp linux/.config dist/config-msm8916
+          (cd dist && zip -r ../msm8916-dongle-image.zip .)
+          ls -lh msm8916-dongle-image.zip
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: dongle-image
+          path: msm8916-dongle-image.zip
+          if-no-files-found: error
+
+      - name: Setup tmate session (on failure)
+        if: ${{ failure() && inputs.ssh_debug }}
+        uses: mxschmitt/action-tmate@v3
+        with:
+          limit-access-to-actor: true
+          connect-timeout-seconds: 3600
+
+      - name: Publish Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ github.run_number }}
+          files: msm8916-dongle-image.zip
+
+      - name: Delete Old Releases
+        uses: Nats-ji/delete-old-releases@v1
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          keep-count: 5
+          keep-old-minor-releases: false
+          remove-tags: true
