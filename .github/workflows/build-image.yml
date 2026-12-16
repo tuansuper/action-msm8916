@@ -21,7 +21,7 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     env:
-      CROSS_COMPILE: aarch64-linux-gnu-gcc-10-
+      CROSS_COMPILE: aarch64-linux-gnu-
       ARCH: arm64
 
     steps:
@@ -53,13 +53,6 @@ jobs:
           free -h
           echo "::endgroup::"
 
-      - name: Setup tmate session (pre-build)
-        uses: mxschmitt/action-tmate@v3
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.ssh_debug }}
-        with:
-          limit-access-to-actor: true
-          connect-timeout-seconds: 300
-
       - name: Install dependencies
         run: |
           sudo -E apt-get -qq update
@@ -71,6 +64,13 @@ jobs:
         run: |
           git clone --depth=1 https://github.com/OpenStick/linux
           ls linux/ | head
+
+      - name: Setup tmate session (pre-build)
+        uses: mxschmitt/action-tmate@v3
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.ssh_debug }}
+        with:
+          limit-access-to-actor: true
+          connect-timeout-seconds: 300
 
       - name: Configure kernel
         working-directory: linux
