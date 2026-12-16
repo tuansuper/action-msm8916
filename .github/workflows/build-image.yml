@@ -1,4 +1,4 @@
-name: Build MSM8916 dongle image
+name: Build MSM8916 dongle image v2
 
 on:
   workflow_dispatch:
