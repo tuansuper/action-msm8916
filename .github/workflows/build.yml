@@ -1,0 +1,111 @@
+name: Build MSM8916 dongle image
+
+on:
+  workflow_dispatch:
+    inputs:
+      ssh_debug:
+        description: 'SSH Debug'
+        type: boolean
+        required: false
+        default: false
+
+jobs:
+  build:
+    runs-on: ubuntu:22.04
+    steps:
+      - name: Free Disk Space (Ubuntu)
+        uses: endersonmenezes/free-disk-space@v4
+        with:
+          remove_android: true
+          remove_dotnet: true
+          remove_haskell: true
+          remove_tool_cache: true
+          remove_swap: true
+          remove_packages: "azure-cli google-cloud-cli microsoft-edge-stable google-chrome-stable firefox postgresql* temurin-* *llvm* mysql* dotnet-sdk-*"
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: Show system resources
+        run: |
+          echo "::CPU info"
+          lscpu || cat /proc/cpuinfo
+          echo "::endgroup::"
+          echo "::Disk usage"
+          df -h
+          echo "::endgroup::"
+          echo "::Memory"
+          free -h
+          echo "::endgroup::"
+
+      - name: Setup tmate session
+        uses: mxschmitt/action-tmate@v3
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.ssh_debug }}
+        with:
+          limit-access-to-actor: true
+          connect-timeout-seconds: 90
+
+      - name: Install dependencies
+        run: |
+          sudo -E apt-get -qq update
+          sudo -E apt-get -qq install binfmt-support qemu-user-static gcc-10-aarch64-linux-gnu \
+            fakeroot mkbootimg bison android-sdk-libsparse-utils
+          sudo -E apt-get -qq autoremove --purge
+          sudo -E apt-get -qq clean
+      
+      - name: Build
+        id: build
+        run: |
+          git clone https://github.com/OpenStick/linux --depth=1
+          export CROSS_COMPILE=aarch64-linux-gnu-
+          export ARCH=arm64
+          make msm8916_defconfig
+          # make menuconfig
+          # fakeroot make-kpkg  --initrd --cross-compile aarch64-linux-gnu- --arch arm64  kernel_image kernel_headers
+          make -j$(nproc) deb-pkg LOCALVERSION=-custom
+          
+          simg2img rootfs.img root.img
+          sudo mount root.img /mnt
+          sudo mount --bind /proc /mnt/proc 
+          sudo mount --bind /dev /mnt/dev
+          sudo mount --bind /dev/pts /mnt/dev/pts
+          sudo mount --bind /sys /mnt/sys
+          sudo chroot /mnt
+          img2simg root.img rootfs.img
+          
+          cat Image.gz dtb > kernel-dtb
+          mkbootimg \     
+            --base 0x80000000 \
+            --kernel_offset 0x00080000 \
+            --ramdisk_offset 0x02000000 \
+            --tags_offset 0x01e00000 \
+            --pagesize 2048 \
+            --second_offset 0x00f00000 \
+            --ramdisk initrd.img \
+            --cmdline "earlycon root=PARTUUID=a7ab80e8-e9d1-e8cd-f157-93f69b1d141e console=ttyMSM0,115200 no_framebuffer=true rw"\
+            --kernel kernel-dtb -o boot.img
+
+          echo "status=success" >> $GITHUB_OUTPUT
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        if: ${{ steps.build.outputs.status == 'success' }}
+        with:
+          name: dongle-image
+          path: 
+      
+      - name: Publish Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ github.run_number }}
+          files: ./dist/*.zip
+
+      - name: Delete Old Releases (keep latest 2)
+        uses: Nats-ji/delete-old-releases@v1
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          keep-count: 2
+          keep-old-minor-releases: false   # 严格只保留最新 2 个，不额外保留旧小版本
+          remove-tags: true                # 同时删除对应的 Git tag
