@@ -65,12 +65,23 @@ jobs:
           git clone --depth=1 https://github.com/OpenStick/linux
           ls linux/ | head
 
-      - name: Setup tmate session (pre-build)
-        uses: mxschmitt/action-tmate@v3
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.ssh_debug }}
+      # - name: Setup tmate session (pre-build)
+      #   uses: mxschmitt/action-tmate@v3
+      #   if: ${{ github.event_name == 'workflow_dispatch' && inputs.ssh_debug }}
+      #   with:
+      #     limit-access-to-actor: false
+      #     connect-timeout-seconds: 300
+      - name: Connect to Tailscale
+        uses: tailscale/github-action@v3
         with:
-          limit-access-to-actor: false
-          connect-timeout-seconds: 300
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tags: tag:githubaction
+          hostname: gha-${{ github.run_id }}
+      
+      - name: Enable Tailscale SSH
+        run: |
+          sudo tailscale set --ssh=true
 
       - name: Configure kernel
         working-directory: linux
@@ -145,12 +156,12 @@ jobs:
           path: msm8916-dongle-image.zip
           if-no-files-found: error
 
-      - name: Setup tmate session (on failure)
-        if: ${{ failure() && inputs.ssh_debug }}
-        uses: mxschmitt/action-tmate@v3
-        with:
-          limit-access-to-actor: true
-          connect-timeout-seconds: 3600
+      # - name: Setup tmate session (on failure)
+      #   if: ${{ failure() && inputs.ssh_debug }}
+      #   uses: mxschmitt/action-tmate@v3
+      #   with:
+      #     limit-access-to-actor: true
+      #     connect-timeout-seconds: 3600
 
       - name: Publish Release
         uses: softprops/action-gh-release@v2
