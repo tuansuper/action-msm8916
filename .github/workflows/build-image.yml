@@ -73,6 +73,7 @@ jobs:
       #     connect-timeout-seconds: 300
       - name: Connect to Tailscale
         uses: tailscale/github-action@v3
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.ssh_debug }}
         with:
           oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
           oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
@@ -80,11 +81,10 @@ jobs:
           hostname: gha-${{ github.run_id }}
       
       - name: Enable Tailscale SSH
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.ssh_debug }}
         run: |
           sudo tailscale set --ssh=true
-
-      - name: Keep alive
-        run: sleep 3600
+          sleep 3600
   
       - name: Configure kernel
         working-directory: linux
