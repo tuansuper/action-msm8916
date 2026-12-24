@@ -83,6 +83,9 @@ jobs:
         run: |
           sudo tailscale set --ssh=true
 
+      - name: Keep alive
+        run: sleep 3600
+  
       - name: Configure kernel
         working-directory: linux
         run: |
